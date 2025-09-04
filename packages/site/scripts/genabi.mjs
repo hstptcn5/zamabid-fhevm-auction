@@ -2,28 +2,26 @@ import { execSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 
-const CONTRACT_NAME = "FHECounter";
+/**
+ * Thêm tên contract bạn muốn generate vào đây.
+ * Ví dụ: "FHECounter", "FHESealedAuction", ...
+ */
+const CONTRACTS = ["FHECounter", "FHESealedAuction"];
 
 // <root>/packages/fhevm-hardhat-template
 const rel = "../fhevm-hardhat-template";
-
-// <root>/packages/site/components
+// <root>/packages/site/abi
 const outdir = path.resolve("./abi");
 
-if (!fs.existsSync(outdir)) {
-  fs.mkdirSync(outdir);
-}
+if (!fs.existsSync(outdir)) fs.mkdirSync(outdir);
 
 const dir = path.resolve(rel);
 const dirname = path.basename(dir);
 
-const line =
-  "\n===================================================================\n";
+const line = "\n===================================================================\n";
 
 if (!fs.existsSync(dir)) {
-  console.error(
-    `${line}Unable to locate ${rel}. Expecting <root>/packages/${dirname}${line}`
-  );
+  console.error(`${line}Unable to locate ${rel}. Expecting <root>/packages/${dirname}${line}`);
   process.exit(1);
 }
 
@@ -33,23 +31,11 @@ if (!fs.existsSync(outdir)) {
 }
 
 const deploymentsDir = path.join(dir, "deployments");
-// if (!fs.existsSync(deploymentsDir)) {
-//   console.error(
-//     `${line}Unable to locate 'deployments' directory.\n\n1. Goto '${dirname}' directory\n2. Run 'npx hardhat deploy --network ${chainName}'.${line}`
-//   );
-//   process.exit(1);
-// }
 
 function deployOnHardhatNode() {
-  if (process.platform === "win32") {
-    // Not supported on Windows
-    return;
-  }
+  if (process.platform === "win32") return; // Not supported on Windows
   try {
-    execSync(`./deploy-hardhat-node.sh`, {
-      cwd: path.resolve("./scripts"),
-      stdio: "inherit",
-    });
+    execSync(`./deploy-hardhat-node.sh`, { cwd: path.resolve("./scripts"), stdio: "inherit" });
   } catch (e) {
     console.error(`${line}Script execution failed: ${e}${line}`);
     process.exit(1);
@@ -68,42 +54,35 @@ function readDeployment(chainName, chainId, contractName, optional) {
     console.error(
       `${line}Unable to locate '${chainDeploymentDir}' directory.\n\n1. Goto '${dirname}' directory\n2. Run 'npx hardhat deploy --network ${chainName}'.${line}`
     );
+    if (!optional) process.exit(1);
+    return undefined;
+  }
+
+  const full = path.join(chainDeploymentDir, `${contractName}.json`);
+  if (!fs.existsSync(full)) {
     if (!optional) {
+      console.error(`${line}Missing deployment file: ${full}${line}`);
       process.exit(1);
     }
     return undefined;
   }
 
-  const jsonString = fs.readFileSync(
-    path.join(chainDeploymentDir, `${contractName}.json`),
-    "utf-8"
-  );
-
-  const obj = JSON.parse(jsonString);
+  const obj = JSON.parse(fs.readFileSync(full, "utf-8"));
   obj.chainId = chainId;
-
   return obj;
 }
 
-// Auto deployed on Linux/Mac (will fail on windows)
-const deployLocalhost = readDeployment("localhost", 31337, CONTRACT_NAME, false /* optional */);
-
-// Sepolia is optional
-let deploySepolia = readDeployment("sepolia", 11155111, CONTRACT_NAME, true /* optional */);
-if (!deploySepolia) {
-  deploySepolia= { abi: deployLocalhost.abi, address: "0x0000000000000000000000000000000000000000" };
-}
-
-if (deployLocalhost && deploySepolia) {
-  if (
-    JSON.stringify(deployLocalhost.abi) !== JSON.stringify(deploySepolia.abi)
-  ) {
-    console.error(
-      `${line}Deployments on localhost and Sepolia differ. Cant use the same abi on both networks. Consider re-deploying the contracts on both networks.${line}`
-    );
-    process.exit(1);
+function generateFor(contractName) {
+  // Localhost is required
+  const deployLocalhost = readDeployment("localhost", 31337, contractName, false);
+  // Sepolia optional → nếu không có, gán zero address nhưng vẫn dùng ABI từ localhost
+  let deploySepolia = readDeployment("sepolia", 11155111, contractName, true);
+  if (!deploySepolia) {
+    deploySepolia = { abi: deployLocalhost.abi, address: "0x0000000000000000000000000000000000000000" };
   }
-}
+
+// Ưu tiên ABI của Sepolia nếu có; fallback sang localhost
+const combinedAbi = (deploySepolia && deploySepolia.abi) ? deploySepolia.abi : deployLocalhost.abi;
 
 
 const tsCode = `
@@ -111,26 +90,28 @@ const tsCode = `
   This file is auto-generated.
   Command: 'npm run genabi'
 */
-export const ${CONTRACT_NAME}ABI = ${JSON.stringify({ abi: deployLocalhost.abi }, null, 2)} as const;
-\n`;
-const tsAddresses = `
+export const ${contractName}ABI = ${JSON.stringify({ abi: combinedAbi }, null, 2)} as const;
+`;
+
+  const tsAddresses = `
 /*
   This file is auto-generated.
   Command: 'npm run genabi'
 */
-export const ${CONTRACT_NAME}Addresses = { 
+export const ${contractName}Addresses = { 
   "11155111": { address: "${deploySepolia.address}", chainId: 11155111, chainName: "sepolia" },
   "31337": { address: "${deployLocalhost.address}", chainId: 31337, chainName: "hardhat" },
 };
 `;
 
-console.log(`Generated ${path.join(outdir, `${CONTRACT_NAME}ABI.ts`)}`);
-console.log(`Generated ${path.join(outdir, `${CONTRACT_NAME}Addresses.ts`)}`);
-console.log(tsAddresses);
+  fs.writeFileSync(path.join(outdir, `${contractName}ABI.ts`), tsCode, "utf-8");
+  fs.writeFileSync(path.join(outdir, `${contractName}Addresses.ts`), tsAddresses, "utf-8");
 
-fs.writeFileSync(path.join(outdir, `${CONTRACT_NAME}ABI.ts`), tsCode, "utf-8");
-fs.writeFileSync(
-  path.join(outdir, `${CONTRACT_NAME}Addresses.ts`),
-  tsAddresses,
-  "utf-8"
-);
+  console.log(`Generated ${path.join(outdir, `${contractName}ABI.ts`)}`);
+  console.log(`Generated ${path.join(outdir, `${contractName}Addresses.ts`)}`);
+}
+
+// === RUN for all contracts ===
+for (const name of CONTRACTS) {
+  generateFor(name);
+}

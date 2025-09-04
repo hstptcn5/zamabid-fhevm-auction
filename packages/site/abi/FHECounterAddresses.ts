@@ -5,5 +5,5 @@
 */
 export const FHECounterAddresses = { 
   "11155111": { address: "0x0000000000000000000000000000000000000000", chainId: 11155111, chainName: "sepolia" },
-  "31337": { address: "0x7553CB9124f974Ee475E5cE45482F90d5B6076BC", chainId: 31337, chainName: "hardhat" },
+  "31337": { address: "0x90791c8472d9262395d72c76572c8d6728F0dfF2", chainId: 31337, chainName: "hardhat" },
 };
